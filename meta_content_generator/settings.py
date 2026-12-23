@@ -190,12 +190,14 @@ STORAGES = {
 CORS_ALLOW_ALL_ORIGINS = True
 
 CORS_ALLOWED_ORIGINS = [
+    "https://contentgeneration.jmstech.co",
     "https://wonderful-mushroom-010038600.1.azurestaticapps.net",
     "http://localhost:5173",
     "http://localhost:3000",
 ]
 
 CSRF_TRUSTED_ORIGINS = [
+    "https://contentgeneration.jmstech.co",
     "https://wonderful-mushroom-010038600.1.azurestaticapps.net",
     "https://jms-content-generation-bte5bybmghdxb7ag.centralindia-01.azurewebsites.net"
 ]
