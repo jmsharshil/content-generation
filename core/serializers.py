@@ -6,6 +6,7 @@ class BusinessSerializer(serializers.ModelSerializer):
         model = Business
         fields = ['id', 'name', 'created_at']
 
+
 class UserSerializer(serializers.ModelSerializer):
     business = BusinessSerializer(read_only=True)
     
