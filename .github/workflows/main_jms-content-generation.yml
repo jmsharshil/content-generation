@@ -63,4 +63,4 @@ jobs:
         with:
           app-name: 'jms-content-generation'
           slot-name: 'Production'
-          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_A6F74A186F5E4736BCC7AF37525112C1 }}
+          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_1BEF219200D34728857D446A9ABFC2BD }}
