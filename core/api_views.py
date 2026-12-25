@@ -465,54 +465,154 @@ class MetaPagesView(views.APIView):
 class DashboardStatsView(views.APIView):
     permission_classes = (IsAuthenticated,)
 
-    def get(self, request):
-        business = request.user.business
-        if not business:
-            return Response({"error": "User is not associated with any business."}, status=status.HTTP_400_BAD_REQUEST)
+    def _build_media_url(self, request, url):
+        if not url:
+            return None
         try:
-            posts_generated = GeneratedPost.objects.filter(business=business).exclude(status='AD_SCRATCH').count()
-            published_posts = GeneratedPost.objects.filter(business=business, status='PUBLISHED').count()
-            scheduled_posts = GeneratedPost.objects.filter(business=business, scheduled_at__isnull=False).exclude(status='PUBLISHED').count()
-            
-            auto_replies_sent = AutoReplyLog.objects.filter(business=business).count()
-            auto_dms_sent = AutoDMLog.objects.filter(business=business, status='sent').count()
-            ad_campaigns_total = AdCampaign.objects.filter(post__business=business).count()
-            
-            pages_connected = 0
-            
+            if url.startswith(("http://", "https://")):
+                return url
+            return request.build_absolute_uri(url)
+        except Exception:
+            return url
+
+    def _build_post_external_url(self, platform, post_id):
+        if post_id and (platform or "").lower() == "facebook":
+            return f"https://www.facebook.com/{post_id}"
+        return None
+
+    def get(self, request):
+        import logging
+        from django.db import DatabaseError
+        logger = logging.getLogger(__name__)
+
+        business = getattr(request.user, "business", None)
+        if not business:
+            return Response(
+                {"error": "User is not associated with any business.", "code": "NO_BUSINESS"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            posts_qs = GeneratedPost.objects.filter(business=business).exclude(status='AD_SCRATCH')
+            posts_generated = posts_qs.count()
+            published_posts = posts_qs.filter(status='PUBLISHED').count()
+            scheduled_posts = posts_qs.filter(scheduled_at__isnull=False).exclude(status='PUBLISHED').count()
+
+            auto_replies_qs = AutoReplyLog.objects.filter(business=business)
+            auto_replies_sent = auto_replies_qs.count()
+            auto_dms_qs = AutoDMLog.objects.filter(business=business)
+            auto_dms_sent = auto_dms_qs.filter(status='sent').count()
+
+            ads_qs = AdCampaign.objects.filter(post__business=business).select_related('post')
+            ad_campaigns_total = ads_qs.count()
+
+            # Meta Connection & External Links
             connection = MetaConnection.objects.filter(business=business, is_active=True).first()
-            if connection and connection.access_token:
-                pages_connected = 1 if connection.page_id else 0 
-                
-            # Fetch Recent Activity
+            is_meta_connected = bool(connection and connection.access_token)
+            page_url = f"https://www.facebook.com/{connection.page_id}" if (is_meta_connected and connection.page_id) else None
+            clean_ad_acc_id = connection.ad_account_id.replace('act_', '') if (is_meta_connected and connection.ad_account_id) else None
+            ads_manager_url = f"https://adsmanager.facebook.com/adsmanager/manage/campaigns?act={clean_ad_acc_id}" if clean_ad_acc_id else None
+
+            # Recent Posts
+            latest_posts = posts_qs.order_by('-created_at')[:5]
+            recent_posts = [
+                {
+                    "id": p.id,
+                    "topic": p.topic or "Untitled Post",
+                    "status": p.status,
+                    "published_platform": p.published_platform,
+                    "media_url": self._build_media_url(request, p.media_url),
+                    "scheduled_at": p.scheduled_at,
+                    "created_at": p.created_at,
+                    "link": f"/posts/{p.id}",
+                }
+                for p in latest_posts
+            ]
+
+            # Upcoming Scheduled Posts
+            upcoming_qs = posts_qs.filter(scheduled_at__isnull=False).exclude(status='PUBLISHED').order_by('scheduled_at')[:5]
+            upcoming_scheduled_posts = [
+                {
+                    "id": p.id,
+                    "topic": p.topic or "Untitled Post",
+                    "published_platform": p.published_platform,
+                    "media_url": self._build_media_url(request, p.media_url),
+                    "scheduled_at": p.scheduled_at,
+                    "link": f"/posts/{p.id}",
+                }
+                for p in upcoming_qs
+            ]
+
+            # Recent Ad Campaigns
+            latest_ads = ads_qs.order_by('-created_at')[:5]
+            recent_ads = [
+                {
+                    "id": a.id,
+                    "topic": a.post.topic if a.post else "Untitled Ad",
+                    "budget": float(a.budget or 0),
+                    "status": a.status,
+                    "created_at": a.created_at,
+                    "link": "/ads",
+                    "meta_ads_url": ads_manager_url,
+                }
+                for a in latest_ads
+            ]
+
+            # Recent Activity Feed
             recent_activity = []
-            
-            latest_posts = GeneratedPost.objects.filter(business=business).exclude(status='AD_SCRATCH').order_by('-created_at')[:5]
             for p in latest_posts:
+                topic_label = p.topic or "Untitled Post"
                 if p.status == 'PUBLISHED':
-                    title = f"Published Post: {p.topic}"
+                    title = f"Published Post: {topic_label}"
                 elif p.scheduled_at:
-                    title = f"Scheduled Post: {p.topic}"
+                    title = f"Scheduled Post: {topic_label}"
                 else:
-                    title = f"Generated Post: {p.topic}"
-                    
+                    title = f"Generated Post: {topic_label}"
                 recent_activity.append({
                     "id": f"post_{p.id}",
                     "title": title,
                     "date": p.created_at,
-                    "type": "POST"
+                    "type": "POST",
+                    "link": f"/posts/{p.id}",
                 })
-                
-            latest_ads = AdCampaign.objects.filter(post__business=business).order_by('-created_at')[:5]
+
             for a in latest_ads:
+                ad_topic = a.post.topic if a.post else "Untitled Ad"
                 recent_activity.append({
                     "id": f"ad_{a.id}",
-                    "title": f"Launched Ad: {a.post.topic}",
+                    "title": f"Launched Ad: {ad_topic}",
                     "date": a.created_at,
-                    "type": "AD"
+                    "type": "AD",
+                    "link": "/ads",
+                    "external_url": ads_manager_url,
                 })
-                
-            recent_activity = sorted(recent_activity, key=lambda x: x['date'], reverse=True)[:6]
+
+            for r in auto_replies_qs.order_by('-created_at')[:3]:
+                platform_label = (r.platform or "Social").title()
+                recent_activity.append({
+                    "id": f"reply_{r.id}",
+                    "title": f"Auto-Replied on {platform_label}: {r.commenter_name or 'User'}",
+                    "date": r.created_at,
+                    "type": "AUTO_REPLY",
+                    "link": "/auto-reply",
+                    "external_url": self._build_post_external_url(r.platform, r.post_id),
+                })
+
+            for d in auto_dms_qs.order_by('-created_at')[:3]:
+                platform_label = (d.platform or "Social").title()
+                recent_activity.append({
+                    "id": f"dm_{d.id}",
+                    "title": f"Auto-DM on {platform_label}: {d.recipient_name or 'User'}",
+                    "date": d.created_at,
+                    "type": "AUTO_DM",
+                    "link": "/auto-reply",
+                    "external_url": self._build_post_external_url(d.platform, d.post_id),
+                })
+
+            recent_activity = sorted(
+                [item for item in recent_activity if item.get("date") is not None],
+                key=lambda x: x["date"],
+                reverse=True,
+            )[:6]
 
             return Response({
                 "posts_generated": posts_generated,
@@ -521,11 +621,28 @@ class DashboardStatsView(views.APIView):
                 "auto_replies_sent": auto_replies_sent,
                 "auto_dms_sent": auto_dms_sent,
                 "ad_campaigns_total": ad_campaigns_total,
-                "pages_connected": pages_connected,
-                "recent_activity": recent_activity
-            })
-        except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                "meta_connection": {
+                    "is_connected": is_meta_connected,
+                    "page_url": page_url,
+                    "ads_manager_url": ads_manager_url,
+                },
+                "recent_posts": recent_posts,
+                "upcoming_scheduled_posts": upcoming_scheduled_posts,
+                "recent_ads": recent_ads,
+                "recent_activity": recent_activity,
+            }, status=status.HTTP_200_OK)
+        except DatabaseError:
+            logger.exception("Database error while loading dashboard stats for business %s", business.id)
+            return Response(
+                {"error": "Unable to load dashboard data right now. Please try again.", "code": "DATABASE_ERROR"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except Exception:
+            logger.exception("Unexpected error while loading dashboard stats for business %s", business.id)
+            return Response(
+                {"error": "An unexpected error occurred while loading dashboard stats.", "code": "DASHBOARD_ERROR"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
 class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = (IsAuthenticated,)
