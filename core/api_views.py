@@ -220,12 +220,7 @@ class GeneratePostView(views.APIView):
             
             # Analyze user's past approved posts to observe their preferred visual and stylistic tendencies
             approved_posts = GeneratedPost.objects.filter(business=business, status='APPROVED').order_by('-created_at')[:10]
-            preferred_style_summary = None
-            if approved_posts.exists():
-                # Extract stylistic themes from approved topics and content
-                approved_topics = [p.topic for p in approved_posts if p.topic]
-                if approved_topics:
-                    preferred_style_summary = f"clean, modern, highly practical aesthetics aligned with: {', '.join(approved_topics[:3])}"
+            preferred_style_summary = ai_service.extract_preferred_image_style(approved_posts) if approved_posts.exists() else None
 
             def gen_media(args):
                 idx, opt_text = args

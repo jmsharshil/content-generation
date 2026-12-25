@@ -1,7 +1,9 @@
 import os
 import io
+import re
 import base64
 import uuid
+from collections import Counter
 import requests
 from django.conf import settings
 from django.core.files.storage import default_storage
@@ -11,6 +13,43 @@ try:
     from PIL import Image
 except ImportError:
     pass
+
+# 5 distinct lighting/composition moods (NO unrelated hardcoded props — subject must come from the post)
+IMAGE_STYLES = [
+    ("minimalist_daylight", "Clean minimalist commercial photography, bright natural daylight, crisp composition, airy modern aesthetic."),
+    ("dramatic_studio", "Dramatic studio commercial photography, rich contrast, directional rim lighting, sleek premium look."),
+    ("warm_editorial", "Warm editorial still-life photography, soft golden-hour shadows, tactile authentic textures, magazine quality."),
+    ("dark_luxury", "Modern high-end dark-mode studio aesthetic, refined spotlighting, sharp focus, luxury brand feel."),
+    ("bold_editorial", "Bold contemporary editorial visual, clean architectural framing, balanced negative space, crisp modern typography."),
+]
+
+def extract_preferred_image_style(approved_posts) -> str:
+    """
+    Infers the user's preferred visual style from previously approved posts'
+    media URLs (encoded as _s<idx>_) and topics.
+    """
+    style_counts = Counter()
+    approved_topics = []
+    for post in approved_posts:
+        if getattr(post, "topic", None):
+            approved_topics.append(post.topic)
+        media_url = getattr(post, "media_url", None) or ""
+        match = re.search(r"_s(\d+)_", media_url)
+        if match:
+            idx = int(match.group(1))
+            if 0 <= idx < len(IMAGE_STYLES):
+                style_counts[idx] += 1
+
+    parts = []
+    if style_counts:
+        top_styles = [IMAGE_STYLES[idx][1] for idx, _ in style_counts.most_common(2)]
+        parts.append(
+            f"The user strongly prefers this visual style from past approvals: {' '.join(top_styles)} "
+            "Blend this preferred lighting, color mood, and polish into the composition."
+        )
+    if approved_topics:
+        parts.append(f"Past approved themes: {', '.join(approved_topics[:3])}.")
+    return " ".join(parts) if parts else None
 
 def generate_post_content(prompt: str) -> str:
     endpoint_url = os.environ.get("ENDPOINT_URL", "").strip()
@@ -80,37 +119,26 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
             azure_endpoint=endpoint_url
         )
         
-        # 5 distinct visual styles & perspectives to ensure each generated card has a unique composition
-        styles = [
-            # 0: Minimalist Flat-lay / Knolling Desk Setup
-            "Clean overhead flat-lay / knolling photography, minimalist aesthetic, natural diffuse daylight, organized premium stationery, notebook with blueprint sketches, subtle tech accessories on matte marble or warm oak surface. Top-down view.",
-            # 1: Close-up Macro / Tangible Metaphor
-            "Intimate macro close-up photography, shallow depth of field with gorgeous bokeh. Focus on intricate precision gears, elegant metallic hourglass, or glowing fiber-optic network connectors. Dramatic side rim lighting.",
-            # 2: Modern Architectural Interior / Studio Atmosphere
-            "Wide architectural commercial photography of a sleek futuristic design studio or glass boardroom, sunbeams streaming through floor-to-ceiling windows, sculptural modern furniture, ultra-clean aesthetic, airy atmosphere.",
-            # 3: Sleek Tech Object / Floating Isometric Metaphor
-            "Studio product photography, high-end dark luxury theme or matte ceramic texture, sharp directional spotlight, abstract geometric prism or clean glass crystal reflecting subtle data rays. Crisp high-end catalog look.",
-            # 4: Editorial Graphic & Concept Still-Life
-            "Contemporary magazine editorial still-life, bold creative composition, textured concrete or linen background, subtle natural shadows, artistic arrangement of physical props symbolizing growth and clarity."
-        ]
+        style_idx = variation_index % len(IMAGE_STYLES)
+        _, current_style = IMAGE_STYLES[style_idx]
         
-        current_style = styles[variation_index % len(styles)]
+        # Extract the opening hook from the post so the image headline matches the exact post text
+        first_line = next((line.strip() for line in prompt.splitlines() if line.strip()), prompt[:120].strip())
         
         # If user has demonstrated a strong approved style preference, blend in subtle elements of it
         user_preference_guidance = ""
         if preferred_style:
-            user_preference_guidance = f"User Approval Aesthetic Tendency: The user frequently approves {preferred_style}. Favor similar lighting, elegance, and premium restraint. "
+            user_preference_guidance = f"Aesthetic Alignment: {preferred_style}. "
         
-        import uuid
         image_prompt = (
-            f"Style & Composition: {current_style} "
-            f"{user_preference_guidance}"
-            "CRITICAL: Absolutely NO human faces or people in the image. Visuals must be strictly realistic, authentic, and tangible. "
-            "NEGATIVE CONSTRAINTS: Absolutely no repetitive laptop-on-desk clichés, no cartoonish styles, no cheap 3D plastic renders, no messy multi-color gradients, no childish vectors, no distorted hands. "
-            "Extract a short, powerful 3-to-4 word hook from the context and render it cleanly with elegant, minimalist, sharp modern typography integrated tastefully into the composition. "
-            "DO NOT write the brand name anywhere in the image, as a logo will be overlaid later. "
-            f"BATCH SEED: {uuid.uuid4()} "
-            f"Topic Context: {prompt[:700]}"
+            "CRITICAL OBJECTIVE: Create a single, cohesive social media visual that DIRECTLY and ACCURATELY illustrates the exact topic, subject, and message of the post below. "
+            "Every visual element, object, and metaphor in the scene MUST directly match the post's content—do NOT add unrelated generic props (no random gears, hourglasses, crystals, or empty rooms unless the post is literally about them).\n"
+            f"POST HOOK (use this exact angle for the visual concept and a short 3-5 word on-image headline): {first_line[:180]}\n"
+            f"FULL POST CONTENT TO VISUALIZE: {prompt[:650]}\n"
+            f"Photography & Lighting Style: {current_style} {user_preference_guidance}"
+            "TEXT IN IMAGE: Render a short, punchy 3-to-5 word headline derived directly from the POST HOOK above in clean, modern, legible typography integrated naturally into the composition. "
+            "DO NOT write the brand name or website URL anywhere in the image (logo and URL will be overlaid separately). "
+            "STRICT CONSTRAINTS: Absolutely NO human faces or people. Strictly realistic, authentic, and high-end. No cartoonish styles, no cheap 3D plastic renders, no messy gradients, no distorted text."
         )
         
         try:
@@ -238,7 +266,7 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
             print(f"Image modification failed: {e}")
             
         # 3. Save the image to the storage (Azure Blob or local filesystem)
-        filename = f"ai_images/generated_img_{uuid.uuid4().hex[:8]}.png"
+        filename = f"ai_images/generated_img_s{style_idx}_{uuid.uuid4().hex[:8]}.png"
         saved_path = default_storage.save(filename, ContentFile(image_bytes))
             
         # 4. Return the URL to access it
