@@ -222,6 +222,17 @@ class GeneratePostView(views.APIView):
             approved_posts = GeneratedPost.objects.filter(business=business, status='APPROVED').order_by('-created_at')[:10]
             preferred_style_summary = ai_service.extract_preferred_image_style(approved_posts) if approved_posts.exists() else None
 
+            # Build concise brand context for image generation so visuals match Brand Setup + chosen topic
+            image_brand_parts = [f"Category: {category}"]
+            if profile:
+                if profile.company_description:
+                    image_brand_parts.append(f"Company/Product: {profile.company_description[:200]}")
+                if profile.target_audience:
+                    image_brand_parts.append(f"Target Audience: {profile.target_audience[:100]}")
+                if profile.brand_guidelines:
+                    image_brand_parts.append(f"Brand Guidelines: {profile.brand_guidelines[:120]}")
+            image_brand_context = " | ".join(image_brand_parts)
+
             def gen_media(args):
                 idx, opt_text = args
                 # Generate video for odd indices, image for even indices
@@ -239,7 +250,9 @@ class GeneratePostView(views.APIView):
                         logo_bytes=logo_bytes,
                         website_url=profile.website_url if profile else None,
                         variation_index=idx,
-                        preferred_style=preferred_style_summary
+                        preferred_style=preferred_style_summary,
+                        topic=topic,
+                        brand_context=image_brand_context,
                     )
                 else:
                     return ai_service.generate_image_for_post(
@@ -248,7 +261,9 @@ class GeneratePostView(views.APIView):
                         logo_bytes=logo_bytes,
                         website_url=profile.website_url if profile else None,
                         variation_index=idx,
-                        preferred_style=preferred_style_summary
+                        preferred_style=preferred_style_summary,
+                        topic=topic,
+                        brand_context=image_brand_context,
                     )
                 
             media_urls = []

@@ -100,7 +100,7 @@ def generate_post_content(prompt: str) -> str:
         # Fallback to standard OpenAI if needed, or raise exception
         raise ValueError("Azure OpenAI configuration is missing or invalid.")
 
-def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str = None, website_url: str = None, logo_bytes: bytes = None, variation_index: int = 0, preferred_style: str = None) -> str:
+def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str = None, website_url: str = None, logo_bytes: bytes = None, variation_index: int = 0, preferred_style: str = None, topic: str = None, brand_context: str = None) -> str:
     from dotenv import load_dotenv
     load_dotenv(override=True)
     
@@ -130,15 +130,27 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
         if preferred_style:
             user_preference_guidance = f"Aesthetic Alignment: {preferred_style}. "
         
+        topic_line = f"CHOSEN TOPIC: {topic}\n" if topic else ""
+        brand_line = f"BRAND SETUP CONTEXT (product, audience & guidelines): {brand_context[:400]}\n" if brand_context else ""
+
         image_prompt = (
-            "CRITICAL OBJECTIVE: Create a single, cohesive social media visual that DIRECTLY and ACCURATELY illustrates the exact topic, subject, and message of the post below. "
-            "Every visual element, object, and metaphor in the scene MUST directly match the post's content—do NOT add unrelated generic props (no random gears, hourglasses, crystals, or empty rooms unless the post is literally about them).\n"
-            f"POST HOOK (use this exact angle for the visual concept and a short 3-5 word on-image headline): {first_line[:180]}\n"
-            f"FULL POST CONTENT TO VISUALIZE: {prompt[:650]}\n"
-            f"Photography & Lighting Style: {current_style} {user_preference_guidance}"
-            "TEXT IN IMAGE: Render a short, punchy 3-to-5 word headline derived directly from the POST HOOK above in clean, modern, legible typography integrated naturally into the composition. "
-            "DO NOT write the brand name or website URL anywhere in the image (logo and URL will be overlaid separately). "
-            "STRICT CONSTRAINTS: Absolutely NO human faces or people. Strictly realistic, authentic, and high-end. No cartoonish styles, no cheap 3D plastic renders, no messy gradients, no distorted text."
+            "MANDATORY RULE #1 (NON-HUMAN VISUAL ONLY): Strictly ZERO humans, ZERO people, ZERO faces, ZERO hands, ZERO body parts, ZERO silhouettes, and ZERO characters anywhere in the image. "
+            "The composition MUST consist EXCLUSIVELY of non-human elements: abstract geometric/glass/light forms, clean brand graphics, architectural surfaces, or minimalist inanimate objects. "
+            "NEVER literally depict human actions or emotions mentioned in the text (e.g., never draw people working, surfing, sitting, or resting)—always translate the idea into a sleek, non-human visual metaphor.\n"
+            "ART DIRECTION: You are a Senior Creative Director at a top-tier branding agency (Pentagram / Apple / Stripe level). "
+            "Design a refined, scroll-stopping, agency-grade social media creative tailored specifically to the CHOSEN TOPIC, BRAND SETUP CONTEXT, and POST MESSAGE below.\n"
+            f"{topic_line}"
+            f"{brand_line}"
+            f"POST HOOK (distill into ONE short, punchy 3-to-5 word headline): {first_line[:180]}\n"
+            f"POST MESSAGE TO VISUALIZE: {prompt[:500]}\n"
+            f"CREATIVE FORMAT & AESTHETIC: {current_style} {user_preference_guidance}\n"
+            "TYPOGRAPHY & LAYOUT RULES:\n"
+            "- Include ONLY ONE clean, bold 3-to-5 word headline derived from the POST HOOK. No subtitles, no bullet lists, no extra labels, no emojis.\n"
+            "- Maintain at least 40% clean negative space. Keep the top-right corner and bottom-left corner clean and uncluttered (reserved for brand logo and website URL).\n"
+            "- DO NOT write any brand name or website URL in the image.\n"
+            "STRICT QUALITY CONSTRAINTS:\n"
+            "- Make the visual directly relevant to the CHOSEN TOPIC and BRAND SETUP (e.g., sleek abstract tech, glowing soundwaves, minimal glass/light automation motifs for AI Agents, or clean non-human industry visuals for other domains).\n"
+            "- ZERO people/humans/faces/hands/silhouettes. ZERO cluttered desks, sticky notes, stacks of paper, garbled tiny UI text, emojis, or cartoonish illustrations."
         )
         
         try:
