@@ -203,7 +203,30 @@ def generate_post_content(prompt: str) -> str:
         # Fallback to standard OpenAI if needed, or raise exception
         raise ValueError("Azure OpenAI configuration is missing or invalid.")
 
-def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str = None, website_url: str = None, logo_bytes: bytes = None, variation_index: int = 0, preferred_style: str = None, topic: str = None, brand_context: str = None, image_headline: str = None) -> str:
+def pick_batch_style_and_typo_indices(count: int, logo_bytes: bytes = None, logo_path: str = None):
+    """
+    Picks unique background style indices (logo-contrast aware) and unique
+    typography format indices for a batch so no two cards in the same batch repeat.
+    """
+    preferred_bg_tone, _ = analyze_logo_colors(logo_bytes=logo_bytes, logo_path=logo_path)
+    eligible_styles = [
+        i for i, (_, tone, _) in enumerate(IMAGE_STYLES)
+        if preferred_bg_tone == "any" or tone == preferred_bg_tone
+    ]
+    if len(eligible_styles) >= count:
+        style_indices = random.sample(eligible_styles, count)
+    else:
+        style_indices = [random.choice(eligible_styles) for _ in range(count)]
+
+    all_typos = list(range(len(TYPOGRAPHY_FORMATS)))
+    if len(all_typos) >= count:
+        typo_indices = random.sample(all_typos, count)
+    else:
+        typo_indices = [random.choice(all_typos) for _ in range(count)]
+
+    return style_indices, typo_indices
+
+def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str = None, website_url: str = None, logo_bytes: bytes = None, variation_index: int = 0, preferred_style: str = None, topic: str = None, brand_context: str = None, image_headline: str = None, image_visual: str = None, style_idx: int = None, typo_idx: int = None) -> str:
     from dotenv import load_dotenv
     load_dotenv(override=True)
     
@@ -223,13 +246,16 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
         )
         
         preferred_bg_tone, logo_color_guidance = analyze_logo_colors(logo_bytes=logo_bytes, logo_path=logo_path)
-        eligible_indices = [
-            i for i, (_, tone, _) in enumerate(IMAGE_STYLES)
-            if preferred_bg_tone == "any" or tone == preferred_bg_tone
-        ]
-        style_idx = random.choice(eligible_indices)
+        if style_idx is None or not (0 <= style_idx < len(IMAGE_STYLES)):
+            eligible_indices = [
+                i for i, (_, tone, _) in enumerate(IMAGE_STYLES)
+                if preferred_bg_tone == "any" or tone == preferred_bg_tone
+            ]
+            style_idx = random.choice(eligible_indices)
         _, _, current_style = IMAGE_STYLES[style_idx]
-        _, current_typo_format = random.choice(TYPOGRAPHY_FORMATS)
+        if typo_idx is None or not (0 <= typo_idx < len(TYPOGRAPHY_FORMATS)):
+            typo_idx = random.randrange(len(TYPOGRAPHY_FORMATS))
+        _, current_typo_format = TYPOGRAPHY_FORMATS[typo_idx]
         
         # Extract the opening hook from the post so the image headline matches the exact post text
         first_line = next((line.strip() for line in prompt.splitlines() if line.strip()), prompt[:120].strip())
@@ -243,10 +269,12 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
         brand_line = f"BRAND SETUP CONTEXT (product, audience & guidelines): {brand_context[:400]}\n" if brand_context else ""
         logo_line = f"{logo_color_guidance}\n" if logo_color_guidance else ""
 
+        visual_line = f"SPECIFIC VISUAL CONCEPT (non-human, synced to topic & brand): {image_visual}\n" if image_visual else ""
         headline_instruction = (
-            f'- EXACT MAIN HEADLINE TO RENDER ON IMAGE: "{image_headline}" (use this exact fresh headline so all 5 cards stay completely unique; if the layout format includes a sub-headline or eyebrow tag, keep it short, simple, and complementary).\n'
+            f'- MAIN HEADLINE TEXT: Use "{image_headline}" as the main headline. '
+            'CRITICAL: You MUST ALSO follow the LAYOUT FORMAT above — if the layout format asks for a sub-headline, eyebrow tag, or supporting tagline, ADD ONE crisp, readable single-line phrase (max 5 to 6 words, never a 3-line paragraph) directly from the POST MESSAGE TO SYNC WITH.\n'
             if image_headline
-            else "- CRITICAL: The image text MUST NOT repeat or copy the CAPTION OPENING LINE above. Write fresh, complementary wording that reinforces the same message.\n"
+            else "- CRITICAL: The image text MUST NOT repeat or copy the CAPTION OPENING LINE above. Write fresh, complementary wording tightly synced to the POST MESSAGE TO SYNC WITH.\n"
         )
 
         image_prompt = (
@@ -258,6 +286,7 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
             f"{topic_line}"
             f"{brand_line}"
             f"{logo_line}"
+            f"{visual_line}"
             f"CAPTION OPENING LINE (DO NOT COPY OR REPEAT THESE EXACT WORDS ON THE IMAGE): {first_line[:180]}\n"
             f"POST MESSAGE TO SYNC WITH: {prompt[:500]}\n"
             f"CREATIVE FORMAT & AESTHETIC: {current_style} {user_preference_guidance}\n"
@@ -356,6 +385,37 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
                     
                     padding = 30
                     position = (base_img.width - target_width - padding, padding)
+
+                    # Smart contrast check: if top-right background is too close in brightness to logo,
+                    # add a subtle clean rounded pill behind the logo so it always pops sharply
+                    try:
+                        from PIL import ImageDraw
+                        crop_box = (
+                            max(0, position[0] - 10),
+                            max(0, position[1] - 10),
+                            min(base_img.width, position[0] + target_width + 10),
+                            min(base_img.height, position[1] + target_height + 10),
+                        )
+                        bg_pixels = list(base_img.crop(crop_box).resize((24, 24)).getdata())
+                        bg_lum = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b, _ in bg_pixels) / len(bg_pixels)
+                        logo_pixels = [p for p in logo_img.resize((24, 24)).getdata() if p[3] >= 128]
+                        if logo_pixels:
+                            logo_lum = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b, _ in logo_pixels) / len(logo_pixels)
+                            if abs(bg_lum - logo_lum) < 55:
+                                pill_overlay = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
+                                pill_draw = ImageDraw.Draw(pill_overlay)
+                                pill_fill = (255, 255, 255, 215) if logo_lum < 140 else (15, 20, 30, 200)
+                                pill_box = (
+                                    position[0] - 12,
+                                    position[1] - 8,
+                                    position[0] + target_width + 12,
+                                    position[1] + target_height + 8,
+                                )
+                                pill_draw.rounded_rectangle(pill_box, radius=14, fill=pill_fill)
+                                base_img = Image.alpha_composite(base_img, pill_overlay)
+                    except Exception as contrast_err:
+                        print(f"Logo contrast check skipped: {contrast_err}")
+
                     base_img.alpha_composite(logo_img, dest=position)
                 except Exception as comp_err:
                     print(f"Failed to overlay logo: {comp_err}")
@@ -383,10 +443,27 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
                 text_x = 40
                 text_y = base_img.height - text_h - 40
                 
+                # Auto-detect bottom-left background brightness so website URL is crisp on both light & dark images
+                url_crop = (
+                    max(0, text_x - 8),
+                    max(0, text_y - 8),
+                    min(base_img.width, text_x + text_w + 8),
+                    min(base_img.height, text_y + text_h + 8),
+                )
+                url_bg_pixels = list(base_img.crop(url_crop).resize((24, 12)).getdata())
+                url_bg_lum = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b, _ in url_bg_pixels) / len(url_bg_pixels)
+
+                if url_bg_lum > 140:
+                    text_fill = (20, 24, 35, 245)
+                    shadow_fill = (255, 255, 255, 160)
+                else:
+                    text_fill = (255, 255, 255, 255)
+                    shadow_fill = (0, 0, 0, 180)
+
                 # Draw text with subtle drop shadow for readability
                 shadow_offset = 2
-                draw.text((text_x + shadow_offset, text_y + shadow_offset), website_text, font=font, fill=(0, 0, 0, 180))
-                draw.text((text_x, text_y), website_text, font=font, fill=(255, 255, 255, 255))
+                draw.text((text_x + shadow_offset, text_y + shadow_offset), website_text, font=font, fill=shadow_fill)
+                draw.text((text_x, text_y), website_text, font=font, fill=text_fill)
             except Exception as txt_err:
                 print(f"Failed to draw website text: {txt_err}")
                 
