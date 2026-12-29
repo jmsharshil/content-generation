@@ -431,10 +431,23 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
                     website_text = "www." + domain
                 else:
                     website_text = domain
-                try:
-                    font = ImageFont.truetype("arialbd.ttf", 38)
-                except:
-                    font = ImageFont.load_default()
+                font = None
+                for font_name in (
+                    "arialbd.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                    "DejaVuSans-Bold.ttf",
+                ):
+                    try:
+                        font = ImageFont.truetype(font_name, 38)
+                        break
+                    except Exception:
+                        continue
+                if font is None:
+                    try:
+                        font = ImageFont.load_default(size=38)
+                    except TypeError:
+                        font = ImageFont.load_default()
                     
                 bbox = draw.textbbox((0, 0), website_text, font=font)
                 text_w = bbox[2] - bbox[0]

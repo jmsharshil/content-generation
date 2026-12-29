@@ -276,44 +276,28 @@ class GeneratePostView(views.APIView):
                 opt_visual = image_visuals[idx] if idx < len(image_visuals) else None
                 opt_style_idx = batch_style_indices[idx] if idx < len(batch_style_indices) else None
                 opt_typo_idx = batch_typo_indices[idx] if idx < len(batch_typo_indices) else None
-                # Generate video for odd indices, image for even indices
-                if idx % 2 != 0:
-                    try:
-                        video_url = ai_service.generate_video_with_gemini(opt_text)
-                        if video_url:
-                            return video_url
-                    except Exception as e:
-                        print(f"Video generation failed: {e}")
-                    # Fallback to image if video fails or returns None
-                    return ai_service.generate_image_for_post(
-                        opt_text, 
-                        brand_name=business.name if business else None, 
-                        logo_bytes=logo_bytes,
-                        website_url=profile.website_url if profile else None,
-                        variation_index=idx,
-                        preferred_style=preferred_style_summary,
-                        topic=topic,
-                        brand_context=image_brand_context,
-                        image_headline=opt_headline,
-                        image_visual=opt_visual,
-                        style_idx=opt_style_idx,
-                        typo_idx=opt_typo_idx,
-                    )
-                else:
-                    return ai_service.generate_image_for_post(
-                        opt_text, 
-                        brand_name=business.name if business else None, 
-                        logo_bytes=logo_bytes,
-                        website_url=profile.website_url if profile else None,
-                        variation_index=idx,
-                        preferred_style=preferred_style_summary,
-                        topic=topic,
-                        brand_context=image_brand_context,
-                        image_headline=opt_headline,
-                        image_visual=opt_visual,
-                        style_idx=opt_style_idx,
-                        typo_idx=opt_typo_idx,
-                    )
+                # Video generation temporarily disabled to avoid Gemini quota wait/latency
+                # if idx % 2 != 0:
+                #     try:
+                #         video_url = ai_service.generate_video_with_gemini(opt_text)
+                #         if video_url:
+                #             return video_url
+                #     except Exception as e:
+                #         print(f"Video generation failed: {e}")
+                return ai_service.generate_image_for_post(
+                    opt_text, 
+                    brand_name=business.name if business else None, 
+                    logo_bytes=logo_bytes,
+                    website_url=profile.website_url if profile else None,
+                    variation_index=idx,
+                    preferred_style=preferred_style_summary,
+                    topic=topic,
+                    brand_context=image_brand_context,
+                    image_headline=opt_headline,
+                    image_visual=opt_visual,
+                    style_idx=opt_style_idx,
+                    typo_idx=opt_typo_idx,
+                )
                 
             media_urls = []
             with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
