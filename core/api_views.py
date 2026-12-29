@@ -132,19 +132,36 @@ class GeneratePostView(views.APIView):
             if not insta_objective:
                 insta_objective = profile.default_insta_objective
 
+            import hashlib
+            from django.core.cache import cache
+
             website_data = ""
             if profile.website_url:
-                website_data = extract_text_from_url(profile.website_url)
+                url_hash = hashlib.md5(profile.website_url.strip().encode("utf-8")).hexdigest()
+                web_cache_key = f"brand_web_text:{business.id}:{url_hash}"
+                website_data = cache.get(web_cache_key)
+                if website_data is None:
+                    website_data = extract_text_from_url(profile.website_url) or ""
+                    cache.set(web_cache_key, website_data, timeout=86400)
                 
             pdf_data = ""
-            documents = BrandAsset.objects.filter(business=business, asset_type='DOCUMENT')
-            for doc in documents:
-                if doc.file and doc.file.name.lower().endswith('.pdf'):
-                    try:
-                        with doc.file.open('rb') as f:
-                            pdf_data += extract_text_from_pdf(f) + "\n\n"
-                    except Exception as err:
-                        print(f"Error reading PDF {doc.file.name}: {err}")
+            documents = list(BrandAsset.objects.filter(business=business, asset_type='DOCUMENT').order_by('id'))
+            pdf_docs = [doc for doc in documents if doc.file and doc.file.name.lower().endswith('.pdf')]
+            if pdf_docs:
+                pdf_sig_raw = "|".join(f"{d.id}:{d.file.name}:{d.uploaded_at.isoformat()}" for d in pdf_docs)
+                pdf_hash = hashlib.md5(pdf_sig_raw.encode("utf-8")).hexdigest()
+                pdf_cache_key = f"brand_pdf_text:{business.id}:{pdf_hash}"
+                pdf_data = cache.get(pdf_cache_key)
+                if pdf_data is None:
+                    extracted_parts = []
+                    for doc in pdf_docs:
+                        try:
+                            with doc.file.open('rb') as f:
+                                extracted_parts.append(extract_text_from_pdf(f))
+                        except Exception as err:
+                            print(f"Error reading PDF {doc.file.name}: {err}")
+                    pdf_data = "\n\n".join(extracted_parts)
+                    cache.set(pdf_cache_key, pdf_data, timeout=86400)
             
             if profile.liked_posts:
                 liked_posts_info = f"\n\nCRITICAL: The user has previously approved these posts. Please analyze their style, formatting, and tone, and ensure your generated options strictly match this preferred style:\n{profile.liked_posts[-5000:]}\n"
