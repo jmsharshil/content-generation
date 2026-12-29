@@ -1,6 +1,7 @@
 import os
 import io
 import re
+import random
 import base64
 import uuid
 from collections import Counter
@@ -14,13 +15,73 @@ try:
 except ImportError:
     pass
 
-# 5 distinct lighting/composition moods (NO unrelated hardcoded props — subject must come from the post)
+# 10 distinct agency-grade visual & background styles tagged by tone ("light" or "dark")
+# so we can automatically pick logo-contrasting backgrounds with rich variety
 IMAGE_STYLES = [
-    ("minimalist_daylight", "Clean minimalist commercial photography, bright natural daylight, crisp composition, airy modern aesthetic."),
-    ("dramatic_studio", "Dramatic studio commercial photography, rich contrast, directional rim lighting, sleek premium look."),
-    ("warm_editorial", "Warm editorial still-life photography, soft golden-hour shadows, tactile authentic textures, magazine quality."),
-    ("dark_luxury", "Modern high-end dark-mode studio aesthetic, refined spotlighting, sharp focus, luxury brand feel."),
-    ("bold_editorial", "Bold contemporary editorial visual, clean architectural framing, balanced negative space, crisp modern typography."),
+    (
+        "swiss_editorial_light",
+        "light",
+        "Agency-grade Swiss editorial graphic poster on a clean matte off-white or warm stone background, generous negative space, sleek minimalist geometric/glass visual element, crisp modern sans-serif typography."
+    ),
+    (
+        "cool_studio_mist",
+        "light",
+        "Ultra-clean minimalist commercial studio aesthetic on a soft cool alabaster / pale sky-mist backdrop, delicate natural shadows, refined frosted-glass or metallic focal object, airy modern Apple-like polish."
+    ),
+    (
+        "warm_linen_editorial",
+        "light",
+        "Contemporary magazine editorial still-life on a warm cream, sand, or soft beige architectural surface with gentle golden-hour sunlight shadows, clean uncluttered composition, high-end agency finish."
+    ),
+    (
+        "crisp_pastel_saas",
+        "light",
+        "Modern SaaS brand creative on a refined soft ice-blue or pale lavender-gray matte canvas, clean minimal 3D glass/light visual centerpiece, sharp margins, Stripe/Linear campaign quality."
+    ),
+    (
+        "architectural_white_grid",
+        "light",
+        "Clean B2B agency split-layout design on a bright matte alabaster and soft pearl-gray backdrop, subtle architectural light lines, crisp minimal focal graphic, abundant breathing room."
+    ),
+    (
+        "dark_luxury_obsidian",
+        "dark",
+        "High-end dark-mode enterprise brand creative on a deep matte obsidian/charcoal background with a subtle refined light beam or frosted glass centerpiece, crisp high-contrast white typography."
+    ),
+    (
+        "midnight_navy_billboard",
+        "dark",
+        "Contemporary luxury brand billboard on a deep midnight navy matte architectural surface with soft directional rim lighting and clean geometric shadow play, editorial polish."
+    ),
+    (
+        "deep_emerald_studio",
+        "dark",
+        "Sophisticated dark forest-emerald and deep slate studio aesthetic, subtle sculpted lighting on a sleek minimalist focal form, refined matte texture, premium executive feel."
+    ),
+    (
+        "dark_indigo_glass",
+        "dark",
+        "Sleek modern tech brand visual on a rich deep indigo-charcoal backdrop, subtle translucent glass/light refraction motif symbolizing clarity and speed, ultra-clean dark UI aesthetic."
+    ),
+    (
+        "charcoal_spotlight",
+        "dark",
+        "Dramatic minimalist studio photography on a deep matte graphite-charcoal backdrop with a single crisp directional spotlight highlighting a clean conceptual object, generous dark negative space."
+    ),
+]
+
+# Diverse pool of typography & headline layouts (randomly varied so batches never feel repetitive)
+TYPOGRAPHY_FORMATS = [
+    ("short_hero_headline", "Short Hero Headline Only: ONE large, bold, ultra-short 2-to-3 word punchline in prominent display typography (no sub-headline)."),
+    ("headline_with_subheadline", "Headline + Sub-headline: A bold 3-to-4 word main headline with ONE smaller, clean 6-to-9 word sub-headline directly underneath."),
+    ("long_editorial_headline", "Long Editorial Statement: ONE longer, conversational 6-to-9 word statement wrapped cleanly across 2-3 lines (no sub-headline)."),
+    ("eyebrow_plus_headline", "Eyebrow Tag + Headline: A tiny uppercase 2-word eyebrow label above a bold 3-to-4 word headline and a crisp 1-line tagline below."),
+    ("centered_poster_headline", "Centered Poster Layout: Center-aligned bold 3-to-5 word headline in the upper-center with a subtle supporting tagline underneath."),
+    ("bottom_anchored_headline", "Bottom-Anchored Bold Headline: Visual centerpiece in the upper/middle area with a bold 3-to-5 word headline anchored cleanly near the lower-left (leaving bottom-left edge clear for URL)."),
+    ("two_tone_emphasis", "Two-Tone Emphasis Headline: A 4-to-6 word headline where 1-2 key words are highlighted in a crisp accent color for instant visual pop."),
+    ("metric_callout", "Big Benefit Callout: A bold, oversized focal phrase or metric (e.g. '24/7' or 'Zero Delays') paired with a clean 4-to-6 word supporting line."),
+    ("minimal_caption_layout", "Ultra-Minimal Visual Focus: Let the sleek visual dominate 80% of the frame, with a refined, understated 3-to-4 word headline tucked cleanly in open space."),
+    ("editorial_quote_style", "Clean Editorial Card: A crisp, magazine-style 5-to-8 word takeaway statement with generous margins and balanced negative space."),
 ]
 
 def extract_preferred_image_style(approved_posts) -> str:
@@ -42,7 +103,7 @@ def extract_preferred_image_style(approved_posts) -> str:
 
     parts = []
     if style_counts:
-        top_styles = [IMAGE_STYLES[idx][1] for idx, _ in style_counts.most_common(2)]
+        top_styles = [IMAGE_STYLES[idx][2] for idx, _ in style_counts.most_common(2)]
         parts.append(
             f"The user strongly prefers this visual style from past approvals: {' '.join(top_styles)} "
             "Blend this preferred lighting, color mood, and polish into the composition."
@@ -50,6 +111,49 @@ def extract_preferred_image_style(approved_posts) -> str:
     if approved_topics:
         parts.append(f"Past approved themes: {', '.join(approved_topics[:3])}.")
     return " ".join(parts) if parts else None
+
+def analyze_logo_colors(logo_bytes: bytes = None, logo_path: str = None) -> tuple:
+    """
+    Analyzes the brand logo's brightness using Pillow and returns
+    (preferred_bg_tone, top_right_guidance), where preferred_bg_tone is
+    'light' (for dark logos), 'dark' (for light logos), or 'any' (for colorful logos).
+    """
+    try:
+        if logo_bytes:
+            img = Image.open(io.BytesIO(logo_bytes)).convert("RGBA")
+        elif logo_path and os.path.exists(logo_path):
+            img = Image.open(logo_path).convert("RGBA")
+        else:
+            return ("any", "")
+
+        img.thumbnail((64, 64))
+        pixels = [p for p in img.getdata() if p[3] >= 128]
+        if not pixels:
+            return ("any", "")
+
+        avg_lum = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b, _ in pixels) / len(pixels)
+
+        if avg_lum < 110:
+            return (
+                "light",
+                "TOP-RIGHT CORNER BACKGROUND: Leave the top-right corner 100% BLANK and EMPTY "
+                "with a clean, solid light/bright background (soft off-white or pale neutral). Do NOT draw any mark or icon there."
+            )
+        elif avg_lum > 175:
+            return (
+                "dark",
+                "TOP-RIGHT CORNER BACKGROUND: Leave the top-right corner 100% BLANK and EMPTY "
+                "with a clean, solid dark/deep background (deep charcoal or midnight navy). Do NOT draw any mark or icon there."
+            )
+        else:
+            return (
+                "any",
+                "TOP-RIGHT CORNER BACKGROUND: Leave the top-right corner 100% BLANK and EMPTY "
+                "with a clean, solid high-contrast neutral background (either crisp off-white or deep matte charcoal). Do NOT draw any mark or icon there."
+            )
+    except Exception as e:
+        print(f"Logo color analysis skipped: {e}")
+        return ("any", "")
 
 def generate_post_content(prompt: str) -> str:
     endpoint_url = os.environ.get("ENDPOINT_URL", "").strip()
@@ -79,13 +183,12 @@ def generate_post_content(prompt: str) -> str:
                 #     "STRICT RULE: Output ONLY the raw post content. NEVER include conversational filler like 'Here are your posts', 'Sure', or 'You\\'re welcome!'. Start the first post immediately."
                 # )},
                 {"role": "system", "content": (
-                    "You are a top-tier Direct-Response Copywriter and Social Media Operations Director. "
-                    "Your goal is to write highly engaging, human-like social media posts that convert, drive engagement, and are engineered for social media feeds. "
-                    "You will be provided with information from a brand setup and a PDF document. You MUST use all the relevant details and context provided in these documents to generate the content. "
-                    "When asked to generate multiple options, you must ensure they are highly diverse by using pattern-interrupt hooks (e.g., 3-second curiosity-gap headlines), varying the pacing, and targeting specific emotional pain points. "
-                    "Ensure the content has clear transition lines into the main body. Maximize save-to-reach potential by delivering high-density value breakdowns. "
-                    "CRITICAL: Do NOT use any markdown formatting. Do NOT use bullet points, hyphens (-), or dashes for lists. Write in natural flowing paragraphs. "
-                    "Do NOT sound like an AI. Completely avoid AI buzzwords like 'Unlock', 'Dive in', 'In today\\'s digital landscape', 'Elevate', or 'Discover'. Keep the tone conversational, authentic, and natural. "
+                    "You are an expert Social Media Copywriter who writes clear, engaging, human-like social media posts. "
+                    "You will be provided with information from a brand setup and a PDF document. Use the relevant details to write helpful, relatable posts. "
+                    "LANGUAGE RULE: Write in simple, everyday, easy-to-read English that any general audience or business owner can understand immediately. "
+                    "Avoid heavy corporate jargon, complex vocabulary, or fancy words (avoid words like 'operational complexities', 'synergy', 'paradigm', 'leverage', 'unlock', 'delve', 'elevate', 'supercharge', 'streamline', 'administrative burdens'). Use short sentences and plain, natural words. "
+                    "When asked to generate multiple options, make each one genuinely different in angle and opening hook. "
+                    "CRITICAL: Do NOT use any markdown formatting. Do NOT use bullet points, hyphens (-), or dashes for lists. Write in short, natural flowing paragraphs. "
                     "STRICT RULE: If generating multiple options, you MUST separate each option strictly with the string '---OPTION---' on a new line. Do NOT output labels like 'Option 1' or 'Variation 2'. "
                     "STRICT RULE: Output ONLY the raw post content. NEVER include conversational filler like 'Here are your posts', 'Sure', or 'You\\'re welcome!'. Start the first post immediately."
                 )},
@@ -100,7 +203,7 @@ def generate_post_content(prompt: str) -> str:
         # Fallback to standard OpenAI if needed, or raise exception
         raise ValueError("Azure OpenAI configuration is missing or invalid.")
 
-def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str = None, website_url: str = None, logo_bytes: bytes = None, variation_index: int = 0, preferred_style: str = None, topic: str = None, brand_context: str = None) -> str:
+def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str = None, website_url: str = None, logo_bytes: bytes = None, variation_index: int = 0, preferred_style: str = None, topic: str = None, brand_context: str = None, image_headline: str = None) -> str:
     from dotenv import load_dotenv
     load_dotenv(override=True)
     
@@ -119,8 +222,14 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
             azure_endpoint=endpoint_url
         )
         
-        style_idx = variation_index % len(IMAGE_STYLES)
-        _, current_style = IMAGE_STYLES[style_idx]
+        preferred_bg_tone, logo_color_guidance = analyze_logo_colors(logo_bytes=logo_bytes, logo_path=logo_path)
+        eligible_indices = [
+            i for i, (_, tone, _) in enumerate(IMAGE_STYLES)
+            if preferred_bg_tone == "any" or tone == preferred_bg_tone
+        ]
+        style_idx = random.choice(eligible_indices)
+        _, _, current_style = IMAGE_STYLES[style_idx]
+        _, current_typo_format = random.choice(TYPOGRAPHY_FORMATS)
         
         # Extract the opening hook from the post so the image headline matches the exact post text
         first_line = next((line.strip() for line in prompt.splitlines() if line.strip()), prompt[:120].strip())
@@ -132,6 +241,13 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
         
         topic_line = f"CHOSEN TOPIC: {topic}\n" if topic else ""
         brand_line = f"BRAND SETUP CONTEXT (product, audience & guidelines): {brand_context[:400]}\n" if brand_context else ""
+        logo_line = f"{logo_color_guidance}\n" if logo_color_guidance else ""
+
+        headline_instruction = (
+            f'- EXACT MAIN HEADLINE TO RENDER ON IMAGE: "{image_headline}" (use this exact fresh headline so all 5 cards stay completely unique; if the layout format includes a sub-headline or eyebrow tag, keep it short, simple, and complementary).\n'
+            if image_headline
+            else "- CRITICAL: The image text MUST NOT repeat or copy the CAPTION OPENING LINE above. Write fresh, complementary wording that reinforces the same message.\n"
+        )
 
         image_prompt = (
             "MANDATORY RULE #1 (NON-HUMAN VISUAL ONLY): Strictly ZERO humans, ZERO people, ZERO faces, ZERO hands, ZERO body parts, ZERO silhouettes, and ZERO characters anywhere in the image. "
@@ -141,13 +257,16 @@ def generate_image_for_post(prompt: str, brand_name: str = None, logo_path: str 
             "Design a refined, scroll-stopping, agency-grade social media creative tailored specifically to the CHOSEN TOPIC, BRAND SETUP CONTEXT, and POST MESSAGE below.\n"
             f"{topic_line}"
             f"{brand_line}"
-            f"POST HOOK (distill into ONE short, punchy 3-to-5 word headline): {first_line[:180]}\n"
-            f"POST MESSAGE TO VISUALIZE: {prompt[:500]}\n"
+            f"{logo_line}"
+            f"CAPTION OPENING LINE (DO NOT COPY OR REPEAT THESE EXACT WORDS ON THE IMAGE): {first_line[:180]}\n"
+            f"POST MESSAGE TO SYNC WITH: {prompt[:500]}\n"
             f"CREATIVE FORMAT & AESTHETIC: {current_style} {user_preference_guidance}\n"
-            "TYPOGRAPHY & LAYOUT RULES:\n"
-            "- Include ONLY ONE clean, bold 3-to-5 word headline derived from the POST HOOK. No subtitles, no bullet lists, no extra labels, no emojis.\n"
-            "- Maintain at least 40% clean negative space. Keep the top-right corner and bottom-left corner clean and uncluttered (reserved for brand logo and website URL).\n"
-            "- DO NOT write any brand name or website URL in the image.\n"
+            f"TYPOGRAPHY & HEADLINE RULES:\n"
+            f"- {current_typo_format}\n"
+            f"{headline_instruction}"
+            "- Use simple, everyday plain English that any general audience understands instantly (no heavy jargon or complex words, no emojis, no bullet lists).\n"
+            "- Maintain at least 40% clean negative space. Leave the top-right corner and bottom-left corner 100% EMPTY and BLANK.\n"
+            "- STRICTLY FORBIDDEN: Do NOT draw, generate, or include ANY logo, monogram, emblem, icon badge, brand name (e.g., never write 'Naavya AI' or any company name), or website URL anywhere in the image. The real logo is added separately in post-processing.\n"
             "STRICT QUALITY CONSTRAINTS:\n"
             "- Make the visual directly relevant to the CHOSEN TOPIC and BRAND SETUP (e.g., sleek abstract tech, glowing soundwaves, minimal glass/light automation motifs for AI Agents, or clean non-human industry visuals for other domains).\n"
             "- ZERO people/humans/faces/hands/silhouettes. ZERO cluttered desks, sticky notes, stacks of paper, garbled tiny UI text, emojis, or cartoonish illustrations."

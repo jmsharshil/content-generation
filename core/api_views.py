@@ -174,16 +174,21 @@ class GeneratePostView(views.APIView):
             f"Ã¢â‚¬Â¢ Instagram Objective: {insta_objective}\n"
             f"{brand_info}\n\n"
             "=== GENERATION INSTRUCTIONS ===\n"
-            "1. Generate EXACTLY 5 completely distinct, high-performing variations of the post.\n"
+            "1. Generate EXACTLY 5 completely distinct, high-performing variations of the post. Each of the 5 variations MUST use a DIFFERENT opening hook style (1: bold statement, 2: relatable everyday scenario, 3: specific benefit/result, 4: direct practical tip, 5: short engaging question) — DO NOT start all 5 with a question.\n"
             "2. Structure each post with a thumb-stopping hook, engaging body copy, and a clear Call-to-Action (CTA).\n"
-            "3. Ensure the copy sounds 100% human, authentic, and conversational. STRICTLY AVOID generic AI buzzwords (e.g., 'unlock', 'delve', 'elevate', 'supercharge').\n"
+            "3. Write in simple, clear, everyday English that any general audience can easily understand. Keep sentences short and natural. STRICTLY AVOID heavy jargon or generic AI buzzwords (e.g., 'unlock', 'delve', 'elevate', 'supercharge', 'operational complexities', 'paradigm').\n"
             "4. Adapt the messaging to drive the specified Facebook and Instagram objectives effectively.\n"
             "5. Maintain absolute adherence to the brand's tone of voice and guidelines.\n"
             "6. Seamlessly integrate 2-4 well-placed emojis and 3-5 highly relevant hashtags.\n"
-            f"7. CRITICAL: THIS IS A NEW BATCH (ID: {uuid.uuid4()}). Provide fresh, highly creative angles that stand out from typical corporate posts.\n\n"
+            "7. For EACH variation, also write a unique, simple `IMAGE_HEADLINE` (2 to 6 words) that complements the caption WITHOUT repeating the caption's opening line. CRITICAL: All 5 `IMAGE_HEADLINE` values MUST be completely different from each other — NEVER reuse the same starting word or cliché (e.g. never repeat 'Smarter', 'Instant', or 'Automate' across multiple cards).\n"
+            f"8. CRITICAL: THIS IS A NEW BATCH (ID: {uuid.uuid4()}). Provide fresh, highly creative angles that stand out from typical corporate posts.\n\n"
             "=== OUTPUT FORMAT ===\n"
+            "- For each variation, output:\n"
+            "IMAGE_HEADLINE: <unique 2-6 word headline for the image>\n"
+            "CAPTION:\n"
+            "<raw post caption text>\n"
             "- Separate each variation using EXACTLY the string '---OPTION---' on its own line.\n"
-            "- Do NOT include labels like 'Option 1:', introductory text, or closing remarks. ONLY output the post text."
+            "- Do NOT include labels like 'Option 1:', markdown bolding (**), introductory text, or closing remarks."
         )
         
         try:
@@ -205,7 +210,22 @@ class GeneratePostView(views.APIView):
                 options = [content_raw]
             
             # Cap at 5
-            options = options[:5]
+            raw_options = options[:5]
+
+            # Parse IMAGE_HEADLINE and CAPTION for each option (with safe fallback)
+            options = []
+            image_headlines = []
+            for raw_opt in raw_options:
+                headline_match = re.search(r"^\s*IMAGE_HEADLINE\s*:\s*(.+)$", raw_opt, flags=re.IGNORECASE | re.MULTILINE)
+                caption_match = re.split(r"^\s*CAPTION\s*:\s*", raw_opt, maxsplit=1, flags=re.IGNORECASE | re.MULTILINE)
+                if headline_match and len(caption_match) == 2:
+                    image_headlines.append(headline_match.group(1).strip().strip('"\''))
+                    options.append(caption_match[1].strip())
+                else:
+                    cleaned = re.sub(r"^\s*IMAGE_HEADLINE\s*:.*$", "", raw_opt, flags=re.IGNORECASE | re.MULTILINE).strip()
+                    cleaned = re.sub(r"^\s*CAPTION\s*:\s*", "", cleaned, flags=re.IGNORECASE).strip()
+                    image_headlines.append(None)
+                    options.append(cleaned or raw_opt)
             
             # Generate unique images for each option concurrently
             logo_asset = BrandAsset.objects.filter(business=business, asset_type='LOGO').first()
@@ -235,6 +255,7 @@ class GeneratePostView(views.APIView):
 
             def gen_media(args):
                 idx, opt_text = args
+                opt_headline = image_headlines[idx] if idx < len(image_headlines) else None
                 # Generate video for odd indices, image for even indices
                 if idx % 2 != 0:
                     try:
@@ -253,6 +274,7 @@ class GeneratePostView(views.APIView):
                         preferred_style=preferred_style_summary,
                         topic=topic,
                         brand_context=image_brand_context,
+                        image_headline=opt_headline,
                     )
                 else:
                     return ai_service.generate_image_for_post(
@@ -264,6 +286,7 @@ class GeneratePostView(views.APIView):
                         preferred_style=preferred_style_summary,
                         topic=topic,
                         brand_context=image_brand_context,
+                        image_headline=opt_headline,
                     )
                 
             media_urls = []
